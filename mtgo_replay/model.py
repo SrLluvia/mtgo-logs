@@ -34,6 +34,7 @@ class Obj:
     tapped: bool = False
     tap_guess: bool = False   # tapped by our mana estimate, not by something the log shows
     mods: list = field(default_factory=list)   # [(dp, dt, label, until_end_of_turn)]
+    grants: list = field(default_factory=list)  # [(KEYWORD, label, until_end_of_turn)], e.g. ("DOUBLE_STRIKE", ...)
     inc: int = 0          # bumps on every zone change / blink: a "new object" for the rules
 
     def label(self) -> str:

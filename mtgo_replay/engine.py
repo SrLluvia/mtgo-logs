@@ -156,6 +156,7 @@ class GameEngine(IdentityMixin, HandInferenceMixin, StackMixin, EffectsMixin, Co
             if o.note in ("evoked",):
                 o.note = ""
             o.mods = [m for m in o.mods if not m[3]]          # "until end of turn" effects end
+            o.grants = [g for g in o.grants if not g[2]]
             if o.zone == "battlefield" and o.controller == self.active and not o.counters.get("stun"):
                 o.tapped = o.tap_guess = False                # untap step
         if self.active in self.last_untap:
