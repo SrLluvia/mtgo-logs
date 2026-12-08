@@ -8,6 +8,10 @@ from collections import Counter
 from .model import WARN, Obj, StackItem
 
 
+_GRANTABLE = {"flying", "trample", "vigilance", "haste", "first strike", "double strike", "deathtouch", "reach",
+              "menace", "indestructible", "hexproof", "lifelink", "infect"}
+
+
 class EffectsMixin:
     """Mixed into GameEngine (see engine.py for the shared state)."""
 
@@ -57,6 +61,8 @@ class EffectsMixin:
         for dp, dt, label, eot in o.mods:
             p, t = p + dp, t + dt
             why.append(f"{dp:+d}/{dt:+d} {label}" + (" (until end of turn)" if eot else ""))
+        for kw, label, eot in o.grants:
+            why.append(f"gains {kw.lower().replace('_', ' ')} from {label}" + (" (until end of turn)" if eot else ""))
         if o.zone == "battlefield":
             for x in self.objs.values():
                 if x.zone != "battlefield" or x.face_down:
@@ -70,6 +76,61 @@ class EffectsMixin:
                         p, t = p + dp, t + dt
                         why.append(f"{dp:+d}/{dt:+d} {x.name}")
         return p, t, bp, bt, why
+
+    def has_keyword(self, o: Obj, kw: str) -> bool:
+        """kw like "DOUBLE_STRIKE": printed (card DB flag or a keyword line of the text) or granted by an effect."""
+        if any(g[0] == kw for g in o.grants):
+            return True
+        if o.face_down or not o.name:
+            return False
+        info = self.info(o.name)
+        if kw in info.keywords:
+            return True
+        word = kw.lower().replace("_", " ")
+        for line in info.text.lower().split("\n"):
+            parts = [x.strip() for x in re.sub(r"\(.*?\)", "", line).split(",")]
+            if word in parts:
+                return True
+        return False
+
+    def apply_keyword_grants(self, it: StackItem, text: str, tgts: list[Obj]):
+        """"Target creature gains double strike until end of turn" and similar."""
+        def keywords(phrase: str) -> list[str]:
+            out = []
+            for w in re.split(r",\s*|\s+and\s+|,?\s+and\s+", phrase):
+                w = w.strip()
+                if w in _GRANTABLE:
+                    out.append(w.upper().replace(" ", "_"))
+            return out
+
+        def grant(o: Obj, kws: list[str]):
+            if o.zone != "battlefield":
+                return
+            for kw in kws:
+                o.grants.append((kw, it.source, True))
+                self.note(f"{o.label()} gains {kw.lower().replace('_', ' ')} ({it.source})")
+
+        m = re.search(r"target creatures? (?:you control )?(?:gets? [+-]\d+/[+-]\d+ and )?gains? ([a-z ,]+?) until end of turn", text)
+        if m:
+            for o in tgts:
+                grant(o, keywords(m.group(1)))
+            # Ferocious and the like: "That creature also gains trample until end of turn if you control a
+            # creature with power 4 or greater."
+            m2 = re.search(r"that creature also gains ([a-z ,]+?) until end of turn if you control a creature "
+                           r"with power (\d+) or greater", text)
+            if m2:
+                need = int(m2.group(2))
+                met = any(x.zone == "battlefield" and x.controller == it.controller and self.info(x.name).has("Creature")
+                          and (self.power_toughness(x)[0] or 0) >= need for x in self.objs.values())
+                if met:
+                    for o in tgts:
+                        grant(o, keywords(m2.group(1)))
+        m = re.search(r"creatures you control (?:get [+-]\d+/[+-]\d+ and )?gain ([a-z ,]+?) until end of turn", text)
+        if m:
+            kws = keywords(m.group(1))
+            for o in self.objs.values():
+                if o.zone == "battlefield" and o.controller == it.controller and self.info(o.name).has("Creature"):
+                    grant(o, kws)
 
     def attach(self, what: Obj, host: Obj, why: str):
         if what.zone == "battlefield" and host.zone == "battlefield":
@@ -108,6 +169,7 @@ class EffectsMixin:
                     o.iid = None
                     o.counters = Counter()
                     o.mods = []
+                    o.grants = []
                     o.blinked_turn = self.turn
                     o.inc += 1
                     self.note(f"{o.label()} is blinked by {src} (inferred)")
@@ -144,6 +206,8 @@ class EffectsMixin:
             for o in self.objs.values():
                 if o.zone == "battlefield" and o.controller == it.controller and self.info(o.name).has("Creature"):
                     o.mods.append((int(m.group(1)), int(m.group(2)), src, True))
+
+        self.apply_keyword_grants(it, text, tgts)
 
         if re.search(r"you may (?:cast|play) (?:that card|it|them)", text):
             for o in tgts:

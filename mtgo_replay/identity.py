@@ -41,6 +41,7 @@ class IdentityMixin:
             return
         was = o.zone
         o.mods = []
+        o.grants = []
         if was == "hand" and o.owner in self.hand_log:
             self.hand_log[o.owner].append((self._i, "out", o.name))
         elif zone == "hand" and o.owner in self.hand_log and not o.token:
